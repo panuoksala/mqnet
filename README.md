@@ -203,6 +203,23 @@ var result = engine.Eval(".h | to_text", "# Hello\n\n## World");
 // result.Values → ["Hello", "World"]
 ```
 
+### Injecting variables
+
+Pass host values into a query without building the query string by hand:
+
+```csharp
+using var engine = new MqEngine();
+
+engine.DefineStringValue("lang", "rust");
+engine.DefineJsonValue("cfg", """{"limit": 2, "tags": ["a", "b"]}""");
+
+var result = engine.Eval(".code(lang)", markdown);
+var limit  = engine.Eval("cfg[\"limit\"]", "ignored", InputFormat.Text);   // ["2"]
+```
+
+Names must be valid mq identifiers and not keywords, and `DefineJsonValue` needs well-formed JSON.
+Both throw `MqException` otherwise. (`DefineStringValue` silently ignored a bad name in earlier versions.)
+
 ### Running untrusted queries (v0.10+)
 
 `MqEngine` has two guards for queries you don't control:
@@ -213,7 +230,7 @@ using var engine = new MqEngine();
 // Abort queries that run longer than 2 seconds (MqException is thrown from Eval)
 engine.SetTimeout(TimeSpan.FromSeconds(2));
 
-// Abort runaway recursion
+// Abort runaway recursion (0 is ignored and keeps the current limit; it does not mean "unlimited")
 engine.SetMaxCallStackDepth(200);
 
 // The native library must be built with an unwinding panic strategy for panics to be
@@ -233,7 +250,8 @@ using var engine = new MqEngine();
 // LoadModule puts functions in global scope
 engine.LoadModule("json");
 var result = engine.Eval("""
-    .code("json") | to_text | json_parse | json_stringify
+    nodes | map(fn(n): n | .code("json");) | filter(fn(x): !is_none(x);)
+          | map(to_text) | first | json_parse | json_stringify
     """, markdown);
 
 // ImportModule requires a namespace prefix
@@ -255,13 +273,13 @@ var ok = engine.Eval(
 | **toml** | `"toml"` | `toml_parse()`, `toml_stringify()`, `toml_to_json()`, `toml_to_markdown_table()` |
 | **csv** | `"csv"` | `csv_parse()`, `tsv_parse()`, `psv_parse()`, `csv_stringify()`, `csv_to_markdown_table()` |
 | **xml** | `"xml"` | `xml_parse()`, `xml_stringify()`, `xml_to_markdown_table()` |
-| **hcl** | `"hcl"` | `hcl_parse()`, `hcl_stringify()` — HashiCorp Configuration Language |
+| **gron** | `"gron"` | `gron_parse()`, `gron_stringify()` — greppable JSON |
+| **html** | `"html"` | `html_parse()`, `html_stringify()`, `html_find()`, `html_find_all()`, `html_select()`, `html_attr()`, `html_text()`, `html_to_json()` |
 | **semver** | `"semver"` | `semver_parse()`, `semver_compare()`, `semver_gt/lt/eq/gte/lte()`, `semver_sort()`, `semver_bump_major/minor/patch()`, `semver_satisfies()` |
 | **table** | `"table"` | Structured Markdown table manipulation — `tables()`, `add_row()`, `add_column()`, `filter_rows()`, `sort_rows()`, `to_csv()` |
 | **fuzzy** | `"fuzzy"` | Fuzzy string matching — `levenshtein()`, `jaro()`, `jaro_winkler()`, `fuzzy_match()`, `fuzzy_filter()` |
 | **cbor** | `"cbor"` | `cbor_parse()` (base64 or raw bytes), `cbor_stringify()` |
 | **toon** | `"toon"` | TOON format — `toon_parse()`, `toon_stringify()` |
-| **ast** | `"ast"` | mq AST introspection — `get_args()`, `to_code()` |
 | **test** | `"test"` | Testing framework — `assert_eq()`, `assert_true()`, `run_tests()`, `test_case()` |
 
 ### Module examples
@@ -280,9 +298,14 @@ string markdown = """
     ```
     """;
 
-// Extract the JSON code block, parse it, then stringify
+// Pick out the JSON code block, parse it, then stringify. A plain `.code("json")` also yields
+// `None` for every non-matching node (such as the heading), which json_parse rejects, so
+// drop those first.
 var result = engine.Eval(
-    """.code("json") | to_text | json_parse | json_stringify""",
+    """
+    nodes | map(fn(n): n | .code("json");) | filter(fn(x): !is_none(x);)
+          | map(to_text) | first | json_parse | json_stringify
+    """,
     markdown);
 // result[0] → "{\"name\": \"acme\", \"version\": \"1.0.0\"}"
 ```
@@ -293,8 +316,10 @@ var result = engine.Eval(
 using var engine = new MqEngine();
 engine.LoadModule("section");
 
-var toc = engine.Eval("sections(.) | toc", markdown);
-// result → ["- Introduction", "  - Background", "- Usage", ...]
+// Section functions need every document node as an array, so pipe through `nodes` first.
+// (`sections(.)` on a single node throws an MqException since mq 0.10.2.)
+var toc = engine.Eval("nodes | sections | toc", markdown);
+// result → ["  - Introduction", "    - Background", "  - Usage", ...]
 ```
 
 **Check if a version matches a range:**
@@ -318,7 +343,7 @@ engine.LoadModule("md");
 var result = engine.Eval(
     """doc(h("Hello", 1), text("World"), code("let x = 1;", "rust"))""",
     "ignored", InputFormat.Text);
-// result[0] → "# Hello\n\nWorld\n\n```rust\nlet x = 1;\n```"
+// result[0] → "# Hello\nWorld\n```rust\nlet x = 1;\n```"
 ```
 
 ### User-defined modules
@@ -344,7 +369,8 @@ engine.ImportModule("myutils");
 | `InputFormat.Mdx` | Markdown with JSX (MDX) |
 | `InputFormat.Html` | HTML — auto-converted to Markdown before querying |
 | `InputFormat.Text` | Plain text, split by lines |
-| `InputFormat.Raw` | Raw string, no parsing |
+| `InputFormat.Raw` | Raw string, no parsing: the whole input is one value (mq 0.10.1+) |
+| `InputFormat.Null` | No input: the query runs against an empty value and the input is ignored (mq 0.10.1+) |
 
 ## Requirements
 

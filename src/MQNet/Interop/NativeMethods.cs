@@ -134,4 +134,35 @@ internal static partial class NativeMethods
     [LibraryImport(LibName, EntryPoint = "mq_is_panic_safe")]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool MqIsPanicSafe();
+
+    // ── v0.10.2 additions ───────────────────────────────────────────────────
+
+    /// <summary>
+    /// Defines a string variable. Returns an mq_status_t (0 = MQ_OK). On failure, if err is
+    /// non-null, an error is stored in err that must be freed with MqErrorFree.
+    /// </summary>
+    [LibraryImport(LibName, EntryPoint = "mq_define_string_value_ex",
+        StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int MqDefineStringValueEx(
+        IntPtr enginePtr, string name, string value, out IntPtr err);
+
+    /// <summary>
+    /// Defines a variable from a JSON string. Returns an mq_status_t (0 = MQ_OK).
+    /// Error handling is the same as MqDefineStringValueEx.
+    /// </summary>
+    [LibraryImport(LibName, EntryPoint = "mq_define_json_value_ex",
+        StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int MqDefineJsonValueEx(
+        IntPtr enginePtr, string name, string json, out IntPtr err);
+
+    /// <summary>
+    /// Returns the short error message. The string is owned by the error and valid until
+    /// MqErrorFree; it must NOT be freed separately. Returns null if error is null.
+    /// </summary>
+    [LibraryImport(LibName, EntryPoint = "mq_error_message")]
+    internal static partial IntPtr MqErrorMessage(IntPtr error);
+
+    /// <summary>Frees an error returned through an err out-parameter. No-op if null.</summary>
+    [LibraryImport(LibName, EntryPoint = "mq_error_free")]
+    internal static partial void MqErrorFree(IntPtr error);
 }
