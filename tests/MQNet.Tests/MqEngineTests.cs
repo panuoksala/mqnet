@@ -118,6 +118,50 @@ public class MqEngineTests
         Assert.Equal("Line B", result[0]);
     }
 
+    [Fact]
+    public void Eval_RawFormat_PassesWholeInputAsSingleValue()
+    {
+        using var engine = new MqEngine();
+        const string input = "Line A\nLine B\nLine C";
+        var result = engine.Eval(".", input, InputFormat.Raw);
+        Assert.Single(result);
+        Assert.Equal(input, result[0]);
+    }
+
+    [Fact]
+    public void Eval_RawFormat_IsNotSplitByLinesUnlikeText()
+    {
+        using var engine = new MqEngine();
+        const string input = "Line A\nLine B";
+        Assert.Single(engine.Eval(".", input, InputFormat.Raw));
+        Assert.Equal(2, engine.Eval(".", input, InputFormat.Text).Count);
+    }
+
+    [Fact]
+    public void Eval_NullFormat_IgnoresInputAndRunsQuery()
+    {
+        using var engine = new MqEngine();
+        var result = engine.Eval("\"generated\"", "this input is ignored", InputFormat.Null);
+        Assert.Single(result);
+        Assert.Equal("generated", result[0]);
+    }
+
+    [Theory]
+    [InlineData(InputFormat.Markdown)]
+    [InlineData(InputFormat.Mdx)]
+    [InlineData(InputFormat.Html)]
+    [InlineData(InputFormat.Text)]
+    [InlineData(InputFormat.Raw)]
+    [InlineData(InputFormat.Null)]
+    public void Eval_EveryInputFormat_IsAcceptedByNativeLibrary(InputFormat format)
+    {
+        // Guards against the managed enum drifting ahead of what the native library accepts
+        // (InputFormat.Raw was rejected by mq 0.10.0 and earlier).
+        using var engine = new MqEngine();
+        var ex = Record.Exception(() => engine.Eval("\"ok\"", "# Title", format));
+        Assert.Null(ex);
+    }
+
     // --- to_text (plain text output) ---
 
     [Fact]
@@ -190,6 +234,19 @@ public class MqEngineTests
         var ex = Assert.Throws<MqException>(() =>
             engine.Eval("def rec(): 1 + rec(); | rec()", "test", InputFormat.Text));
         Assert.NotEmpty(ex.Message);
+    }
+
+    [Fact]
+    public void SetMaxCallStackDepth_Zero_KeepsCurrentLimit()
+    {
+        // mq 0.10.2 treats 0 as "keep the current limit", not "unlimited" and not "no calls allowed".
+        using var engine = new MqEngine();
+        engine.SetMaxCallStackDepth(2);
+        engine.SetMaxCallStackDepth(0);
+        Assert.Throws<MqException>(() =>
+            engine.Eval("def rec(): 1 + rec(); | rec()", "test", InputFormat.Text));
+        // A normal query must still run.
+        Assert.Single(engine.Eval("\"ok\"", "x", InputFormat.Text));
     }
 
     [Fact]
@@ -331,6 +388,99 @@ public class MqEngineTests
         var engine = new MqEngine();
         engine.Dispose();
         Assert.Throws<ObjectDisposedException>(() => engine.DefineStringValue("x", "y"));
+    }
+
+    [Theory]
+    [InlineData("1abc")]
+    [InlineData("has space")]
+    [InlineData("a-b")]
+    [InlineData("")]
+    [InlineData("def")]
+    [InlineData("if")]
+    public void DefineStringValue_InvalidName_ThrowsMqException(string name)
+    {
+        // mq 0.10.0 ignored these silently; the variable was just never defined.
+        using var engine = new MqEngine();
+        var ex = Assert.Throws<MqException>(() => engine.DefineStringValue(name, "value"));
+        Assert.NotEmpty(ex.Message);
+    }
+
+    [Fact]
+    public void DefineStringValue_InvalidName_DoesNotBreakEngine()
+    {
+        using var engine = new MqEngine();
+        Assert.Throws<MqException>(() => engine.DefineStringValue("1abc", "value"));
+        engine.DefineStringValue("ok", "fine");
+        Assert.Equal("fine", engine.Eval("ok", "ignored", InputFormat.Text)[0]);
+    }
+
+    [Fact]
+    public void DefineJsonValue_Object_AccessibleAsDict()
+    {
+        using var engine = new MqEngine();
+        engine.DefineJsonValue("cfg", """{"name": "acme", "port": 8080}""");
+        Assert.Equal("acme", engine.Eval("cfg[\"name\"]", "ignored", InputFormat.Text)[0]);
+        Assert.Equal("8080", engine.Eval("cfg[\"port\"]", "ignored", InputFormat.Text)[0]);
+    }
+
+    [Fact]
+    public void DefineJsonValue_Array_AccessibleAsArray()
+    {
+        using var engine = new MqEngine();
+        engine.DefineJsonValue("nums", "[10, 20, 30]");
+        Assert.Equal("20", engine.Eval("nums[1]", "ignored", InputFormat.Text)[0]);
+        Assert.Equal("3", engine.Eval("len(nums)", "ignored", InputFormat.Text)[0]);
+    }
+
+    [Fact]
+    public void DefineJsonValue_Scalar_Number()
+    {
+        using var engine = new MqEngine();
+        engine.DefineJsonValue("n", "41");
+        Assert.Equal("42", engine.Eval("n + 1", "ignored", InputFormat.Text)[0]);
+    }
+
+    [Fact]
+    public void DefineJsonValue_OverwritesPreviousValue()
+    {
+        using var engine = new MqEngine();
+        engine.DefineJsonValue("v", "1");
+        engine.DefineJsonValue("v", "2");
+        Assert.Equal("2", engine.Eval("v", "ignored", InputFormat.Text)[0]);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("")]
+    [InlineData("[1, 2,")]
+    public void DefineJsonValue_MalformedJson_ThrowsMqException(string json)
+    {
+        using var engine = new MqEngine();
+        var ex = Assert.Throws<MqException>(() => engine.DefineJsonValue("v", json));
+        Assert.Contains("JSON", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void DefineJsonValue_InvalidName_ThrowsMqException()
+    {
+        using var engine = new MqEngine();
+        Assert.Throws<MqException>(() => engine.DefineJsonValue("1abc", "1"));
+    }
+
+    [Fact]
+    public void DefineJsonValue_NullArguments_ThrowArgumentNullException()
+    {
+        using var engine = new MqEngine();
+        Assert.Throws<ArgumentNullException>(() => engine.DefineJsonValue(null!, "1"));
+        Assert.Throws<ArgumentNullException>(() => engine.DefineJsonValue("v", null!));
+    }
+
+    [Fact]
+    public void DefineJsonValue_AfterDispose_ThrowsObjectDisposedException()
+    {
+        var engine = new MqEngine();
+        engine.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => engine.DefineJsonValue("x", "1"));
     }
 
     [Fact]

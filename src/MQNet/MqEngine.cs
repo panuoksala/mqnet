@@ -125,7 +125,7 @@ public sealed class MqEngine : IDisposable
     // ── Version ──────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Returns the version string of the native mq-ffi library (e.g. <c>"0.10.0"</c>).
+    /// Returns the version string of the native mq-ffi library (e.g. <c>"0.10.2"</c>).
     /// This is backed by a static C string; it is safe to call at any time.
     /// </summary>
     public static string Version
@@ -143,7 +143,10 @@ public sealed class MqEngine : IDisposable
     /// Sets the maximum call stack depth for mq function calls.
     /// Use this to guard against runaway recursion in untrusted queries.
     /// </summary>
-    /// <param name="maxDepth">The maximum number of nested function calls allowed.</param>
+    /// <param name="maxDepth">
+    /// The maximum number of nested function calls allowed. Passing 0 does nothing and keeps the
+    /// current limit; it does not mean "unlimited".
+    /// </param>
     /// <exception cref="ObjectDisposedException">If this engine has been disposed.</exception>
     public void SetMaxCallStackDepth(uint maxDepth)
     {
@@ -201,16 +204,41 @@ public sealed class MqEngine : IDisposable
     /// Defines a named string variable that mq code can reference by name.
     /// Calling this again with the same name overwrites the previous value.
     /// </summary>
-    /// <param name="name">Variable name (must not be null).</param>
+    /// <param name="name">Variable name. Must be a valid mq identifier and not a keyword.</param>
     /// <param name="value">String value to associate with the name.</param>
     /// <exception cref="ObjectDisposedException">If this engine has been disposed.</exception>
     /// <exception cref="ArgumentNullException">If <paramref name="name"/> or <paramref name="value"/> is null.</exception>
+    /// <exception cref="MqException">
+    /// If <paramref name="name"/> is not a valid identifier or is a keyword. Earlier versions
+    /// ignored such a call silently, so the variable was simply never defined.
+    /// </exception>
     public void DefineStringValue(string name, string value)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
-        NativeMethods.MqDefineStringValue(_enginePtr, name, value);
+        var status = NativeMethods.MqDefineStringValueEx(_enginePtr, name, value, out var errorPtr);
+        ThrowIfStatusError(status, errorPtr);
+    }
+
+    /// <summary>
+    /// Defines a named variable from a JSON document, so mq code can reference it by name.
+    /// JSON <c>null</c>, booleans, numbers, strings, arrays and objects become the matching mq
+    /// values (objects become dicts). Calling this again with the same name overwrites the
+    /// previous value.
+    /// </summary>
+    /// <param name="name">Variable name. Must be a valid mq identifier and not a keyword.</param>
+    /// <param name="json">A JSON document, e.g. <c>{"a": [1, 2]}</c>.</param>
+    /// <exception cref="ObjectDisposedException">If this engine has been disposed.</exception>
+    /// <exception cref="ArgumentNullException">If <paramref name="name"/> or <paramref name="json"/> is null.</exception>
+    /// <exception cref="MqException">If the name is invalid or <paramref name="json"/> is malformed.</exception>
+    public void DefineJsonValue(string name, string json)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(json);
+        var status = NativeMethods.MqDefineJsonValueEx(_enginePtr, name, json, out var errorPtr);
+        ThrowIfStatusError(status, errorPtr);
     }
 
     /// <summary>
@@ -270,6 +298,30 @@ public sealed class MqEngine : IDisposable
         var message = Marshal.PtrToStringUTF8(errorPtr) ?? "Unknown error";
         NativeMethods.MqFreeString(errorPtr);
         throw new MqException(message);
+    }
+
+    /// <summary>
+    /// For an <c>_ex</c> native call: does nothing when <paramref name="status"/> is <c>MQ_OK</c> (0),
+    /// otherwise reads the message from <paramref name="errorPtr"/>, frees the native error,
+    /// and throws <see cref="MqException"/>.
+    /// </summary>
+    private static void ThrowIfStatusError(int status, IntPtr errorPtr)
+    {
+        if (status == 0)
+        {
+            // Defensive: free any error handed back alongside a success status.
+            if (errorPtr != IntPtr.Zero) NativeMethods.MqErrorFree(errorPtr);
+            return;
+        }
+
+        string? message = null;
+        if (errorPtr != IntPtr.Zero)
+        {
+            var messagePtr = NativeMethods.MqErrorMessage(errorPtr);
+            message = messagePtr == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(messagePtr);
+            NativeMethods.MqErrorFree(errorPtr);
+        }
+        throw new MqException(string.IsNullOrEmpty(message) ? $"mq call failed with status {status}" : message);
     }
 
     /// <summary>

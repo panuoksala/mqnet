@@ -23,7 +23,7 @@ public class MqVersionTests
     public void Version_MatchesPinnedUpstreamRelease()
     {
         // Keep in sync with MQ_TAG in the CI workflows and the package <Version>.
-        Assert.Equal("0.10.0", MqEngine.Version);
+        Assert.Equal("0.10.2", MqEngine.Version);
     }
 
     [Fact]

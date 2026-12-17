@@ -5,7 +5,7 @@ on:
     branches: [main]
 
 env:
-  MQ_TAG: v0.10.0
+  MQ_TAG: v0.10.2
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   DOTNET_NOLOGO: true
 

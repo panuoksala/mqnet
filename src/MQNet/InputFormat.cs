@@ -11,8 +11,16 @@ public enum InputFormat
     Html,
     /// <summary>Plain text, split by lines.</summary>
     Text,
-    /// <summary>Raw string, no parsing.</summary>
-    Raw
+    /// <summary>
+    /// Raw string, no parsing: the whole input is passed to the query as a single string value.
+    /// Requires mq 0.10.1 or later; earlier native libraries reject this format.
+    /// </summary>
+    Raw,
+    /// <summary>
+    /// No input: the query runs against a single empty string and the supplied input is ignored.
+    /// Useful for queries that only build values. Requires mq 0.10.1 or later.
+    /// </summary>
+    Null
 }
 
 internal static class InputFormatExtensions
@@ -24,6 +32,7 @@ internal static class InputFormatExtensions
         InputFormat.Html     => "html",
         InputFormat.Text     => "text",
         InputFormat.Raw      => "raw",
+        InputFormat.Null     => "null",
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, null)
     };
 }
