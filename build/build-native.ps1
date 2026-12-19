@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 $scriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir    = Join-Path $scriptDir ".."
 $repoDir    = [System.IO.Path]::GetFullPath((Join-Path $rootDir ".mq"))
-$localNativeDir = [System.IO.Path]::GetFullPath((Join-Path $rootDir "native"))
+$localNativeDir = [System.IO.Path]::GetFullPath((Join-Path $rootDir "src/MQNet/native"))
 
 if ($IsWindows -or (-not ($IsLinux -or $IsMacOS))) {
     # On Windows ARM64: build x64 DLL (runs via emulation). ARM64 DLL is built in CI.
