@@ -99,6 +99,22 @@ public class ReadmeModuleExampleTests
     }
 
     [Fact]
+    public void Md_FromData_ExpandsNestedDataIntoMarkdown()
+    {
+        // md::from_data was added in mq 0.11.0.
+        using var engine = new MqEngine();
+        engine.LoadModule("md");
+        var result = engine.Eval(
+            """doc(from_data({"name": "mq", "tags": ["a", "b"]}))""",
+            "ignored", InputFormat.Text);
+        Assert.Single(result);
+        Assert.Contains("|Key|Value|", result[0]);
+        Assert.Contains("|name|mq|", result[0]);
+        Assert.Contains("## tags", result[0]);
+        Assert.Contains("- a", result[0]);
+    }
+
+    [Fact]
     public void InjectedVariables_ReadmeExample_Works()
     {
         using var engine = new MqEngine();
